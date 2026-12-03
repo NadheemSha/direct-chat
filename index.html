@@ -40,8 +40,7 @@ header{display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:
 .b.them{align-self:flex-start;background:var(--them);border-bottom-left-radius:5px}
 .bar{display:flex;gap:8px;padding:10px 12px;border-top:1px solid var(--line);background:var(--panel)}
 .bar input{flex:1;min-width:0;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:22px;padding:11px 16px}
-#send{border:0;border-radius:22px;padding:0 20px;background:var(--accent);color:#08231d;font-weight:700}
-#send:disabled{opacity:.5}
+.b.live{background:transparent;border:1px dashed var(--accent)}
 </style>
 <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
 </head>
@@ -69,10 +68,9 @@ header{display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:
 
   <section id="chat" hidden>
     <header><span id="dot"></span><span id="st">Connecting…</span><button id="leave">Leave</button></header>
-    <div id="log"><p class="empty">You’re connected. Say hi.</p></div>
+    <div id="log"><p class="empty">You’re connected. Your friend sees everything you type, live. Press Enter to keep a message.</p></div>
     <div class="bar">
-      <input id="msg" placeholder="Type a message" autocomplete="off" enterkeyhint="send">
-      <button id="send">Send</button>
+      <input id="msg" placeholder="Type here. Your friend sees it live" autocomplete="off" enterkeyhint="send">
     </div>
   </section>
 </div>
@@ -81,7 +79,7 @@ header{display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:
 const $ = s => document.querySelector(s);
 const ALPHA = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 const PFX = "dchat-";
-let peer, conn, myCode, timer;
+let peer, conn, myCode, timer, liveEl = null;
 
 const mkCode = () => Array.from({ length: 6 }, () => ALPHA[Math.floor(Math.random() * ALPHA.length)]).join("");
 const showErr = t => { $("#err").textContent = t || ""; };
@@ -89,7 +87,7 @@ const showErr = t => { $("#err").textContent = t || ""; };
 function setStatus(on) {
   $("#dot").classList.toggle("on", on);
   $("#st").textContent = on ? "Connected" : "Disconnected";
-  $("#send").disabled = !on;
+  $("#msg").disabled = !on;
 }
 
 function resetGo() {
@@ -138,7 +136,7 @@ function wire(c) {
     setStatus(true);
     $("#msg").focus();
   });
-  c.on("data", d => addMsg(String(d), "them"));
+  c.on("data", onData);
   c.on("close", () => setStatus(false));
   c.on("error", () => { setStatus(false); resetGo(); });
 }
@@ -153,14 +151,42 @@ function addMsg(text, who) {
   const t = document.createElement("small");
   t.textContent = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   b.appendChild(t);
-  log.appendChild(b);
+  if (liveEl) log.insertBefore(b, liveEl); else log.appendChild(b);
   log.scrollTop = log.scrollHeight;
 }
 
-function send() {
+function onData(d) {
+  if (!d || typeof d !== "object") return;
+  const log = $("#log");
+  if (d.k === "live") {
+    if (!d.v) { if (liveEl) { liveEl.remove(); liveEl = null; } return; }
+    const empty = log.querySelector(".empty");
+    if (empty) empty.remove();
+    if (!liveEl) {
+      liveEl = document.createElement("div");
+      liveEl.className = "b them live";
+      log.appendChild(liveEl);
+    }
+    liveEl.textContent = d.v;
+  } else if (d.k === "done" && liveEl) {
+    liveEl.classList.remove("live");
+    const t = document.createElement("small");
+    t.textContent = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    liveEl.appendChild(t);
+    liveEl = null;
+  }
+  log.scrollTop = log.scrollHeight;
+}
+
+function sendLive() {
+  if (conn && conn.open) conn.send({ k: "live", v: $("#msg").value });
+}
+
+function commit() {
   const v = $("#msg").value.trim();
   if (!v || !conn || !conn.open) return;
-  conn.send(v);
+  conn.send({ k: "live", v: $("#msg").value });
+  conn.send({ k: "done" });
   addMsg(v, "me");
   $("#msg").value = "";
 }
@@ -190,9 +216,9 @@ $("#go").onclick = () => {
   }, 15000);
 };
 
-$("#send").onclick = send;
 $("#friend").addEventListener("keydown", e => { if (e.key === "Enter") $("#go").click(); });
-$("#msg").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); send(); } });
+$("#msg").addEventListener("input", sendLive);
+$("#msg").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); commit(); } });
 $("#leave").onclick = () => { try { peer && peer.destroy(); } catch {} location.reload(); };
 
 start();
